@@ -1,0 +1,17 @@
+# Raw data (large Kaggle CSVs - keep out of GitHub)
+data/raw/
+
+# IDE & OS files
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+
+# Python & Jupyter
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+.ipynb_checkpoints/
+.pytest_cache/
