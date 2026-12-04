@@ -6,10 +6,11 @@ An end-to-end analytics project turning 6 raw Brazilian e-commerce (Olist) CSV t
 
 ## Executive Decision Brief
 
+**Decision Summary:** **Prioritize carrier SLA enforcement and delivery-estimate buffers across 10 high-impact Brazilian cities to eliminate 36.5% of nationwide shipping delays and lift platform-wide customer ratings by up to +0.052★.**
+
 ### 1. The Problem
 - Across **96,470 delivered orders** (`110,189` items, **`R$ 15.42M`** gross sales, **`R$ 159.83`** AOV from Sep 2016 – Aug 2018), late deliveries make up just **6.66%** of reviewed orders (`6,381` orders) — yet they generate **23.2% of all negative (1–3★) reviews** and **36.8% of all 1★ reviews**.
-- Customer ratings collapse from **4.29★** on-time to **2.27★** when late, and plummet to **1.70★** when orders arrive **8+ days late** (`2,781` orders).
-- A Welch's two-sample *t*-test confirms this **2.02-star drop** is statistically significant (`t = 100.74`, `p < 0.0001`).
+- Customer ratings collapse from **4.29★** on-time to **2.27★** when late, and plummet to **1.70★** when orders arrive **8+ days late** (`2,781` orders) — a **2.02-star penalty** confirmed at **>99.99% statistical confidence**.
 
 ### 2. What Happens If We Fix It?
 - **Scenario A (Eliminate 8+ day severe delays):** Overall platform rating rises from **4.16★ → 4.23★** (`+0.08★`, or `+1.81%`).
@@ -31,7 +32,14 @@ Focusing carrier SLAs and fulfillment buffers on just **10 major cities** (`300+
 | Fortaleza, CE | 614 | 93 | 15.15% | 17.0 days | 1.46% |
 | Sao Goncalo, RJ | 379 | 83 | 21.90% | 15.0 days | 1.30% |
 
-*Methodology: Item-level financials (`110,189` rows) are kept separate from order-level logistics/reviews (`96,470` unique orders; `95,824` reviewed) to prevent multi-item double-counting. Timestamps are normalized to calendar days so clock time never creates false late flags. Missing review scores (`827` rows) are retained as `NaN` so real revenue is preserved.*
+**Targeted Operational Playbooks:**
+- **Greater Rio Corridor (Rio de Janeiro, Niteroi, Sao Goncalo — `13.6%` of all delays):** Audit regional carrier handoffs and hub bottlenecks; introduce backup last-mile partners and SLA penalties.
+- **Long-Haul Northeast (Salvador, Fortaleza — `14.2%–15.2%` late rates, `17`-day medians):** Add `+3–5` day delivery-estimate (ETA) buffers on cross-region lanes so checkout promises match actual transit times.
+- **High-Volume Core (Sao Paulo, Belo Horizonte, Campinas, Porto Alegre, Brasilia — `18.8%` of all delays):** Tighten seller-to-carrier dispatch SLAs where moderate late rates (`4.7%–10.0%`) generate high absolute delay counts.
+
+*Trade-off: Adding `+3–5` day ETA buffers protects customer ratings at zero freight cost, but should be A/B tested against checkout conversion before full rollout.*
+
+*Methodology & Key Caveats: Financial totals reflect delivered orders only (`2,453` non-delivered items and `8` delivered items missing delivery timestamps are excluded, leaving `110,189` items across `96,470` unique orders). Item-level financials are kept separate from order-level logistics/reviews to prevent multi-item double-counting, and timestamps are normalized to calendar days so clock time never creates false late flags. Order-level late rate is `6.77%` across all delivered orders vs. `6.66%` (`6,381 / 95,824`) on reviewed orders; the `646` unreviewed delivered orders (`827` item rows, kept as `NaN` to preserve real revenue) exhibit a `23.7%` late rate, indicating non-response bias among delayed customers. The `2.02`-star penalty is verified via Welch's two-sample t-test (`t = 100.74`, `p < 0.0001`). Simulation lift figures are upper-bound observational counterfactuals assuming eliminated delays recover to the on-time rating baseline without isolating non-delivery factors (such as product quality). Early 2016 pilot months (`2016-09` to `2016-12`) have sparse volume, including zero delivered orders in `2016-11`.*
 
 ---
 
@@ -41,13 +49,20 @@ Focusing carrier SLAs and fulfillment buffers on just **10 major cities** (`300+
 olist-analytics-dashboard/
 ├── data/
 │   ├── raw/                              # Raw Kaggle Olist CSVs (gitignored)
-│   └── cleaned/
-│       ├── olist_cleaned.csv             # Analysis-ready item-level dataset
-│       └── olist_cleaned.parquet         # Fast columnar copy for Streamlit
+│   ├── cleaned/
+│   │   ├── olist_cleaned.csv             # Analysis-ready item-level dataset
+│   │   └── olist_cleaned.parquet         # Fast columnar copy for Streamlit
+│   └── analytics.db                      # Local SQLite star schema (gitignored, built on run)
+├── sql/
+│   ├── 01_kpi_summary.sql                # Grain-safe headline KPIs (item vs. order CTEs)
+│   ├── 02_pareto_categories.sql          # Category Pareto 80/20 via window functions
+│   ├── 03_priority_bottlenecks.sql       # Top 10 priority cities, SQL median & rating lift
+│   └── 04_monthly_revenue_trend.sql      # Monthly revenue, AOV & MoM growth via LAG()
 ├── notebooks/
 │   ├── 01_cleaning_and_audit.ipynb       # Raw audit & ETL cleaning walkthrough
 │   └── 02_eda_analysis.ipynb             # EDA, Plotly charts, t-test & simulator
 ├── clean_data.py                         # Standalone reproducible ETL script
+├── run_sql_checks.py                     # SQLite star-schema builder & SQL-vs-Pandas reconciler
 ├── app.py                                # Interactive Streamlit + Plotly dashboard
 ├── requirements.txt                      # Python dependencies
 ├── .gitignore
@@ -58,18 +73,41 @@ olist-analytics-dashboard/
 
 ## Quick Start
 
+Requires **Python 3.10+**. The cleaned dataset (`data/cleaned/`) is committed so the SQL verification suite and interactive dashboard run immediately out of the box on any fresh clone.
+
 1. **Install dependencies:**
    ```bash
    pip install -r requirements.txt
    ```
-2. **(Optional) Re-run the ETL pipeline from raw CSVs:**
+2. **Build the SQLite star schema & reconcile SQL queries against Pandas:**
    ```bash
-   python clean_data.py
+   python run_sql_checks.py
    ```
 3. **Launch the interactive dashboard:**
    ```bash
    streamlit run app.py
    ```
+4. **(Optional) Re-run the ETL pipeline from raw Kaggle CSVs:**
+   Download the [Brazilian E-Commerce Public Dataset by Olist](https://www.kaggle.com/datasets/olistbr/brazilian-ecommerce) into `data/raw/`, then run:
+   ```bash
+   python clean_data.py
+   ```
+
+---
+
+## Dataset Attribution & Scope
+- **Source:** [Kaggle — Brazilian E-Commerce Public Dataset by Olist](https://www.kaggle.com/datasets/olistbr/brazilian-ecommerce) (100k anonymized real commercial orders in Brazil, Sep 2016 – Aug 2018).
+- **Tables Used (v1):** `orders`, `order_items`, `customers`, `products`, `product_category_name_translation`, and `order_reviews`.
+- **Intentionally Deferred for v1:** `geolocation`, `sellers`, and `order_payments` (available as next-phase extensions for seller-level SLA scoring and payment installment analysis).
+
+---
+
+## SQL Analytics Layer (`sql/` + `run_sql_checks.py`)
+A zero-dependency local **SQLite (`sqlite3`)** analytics layer normalizes `olist_cleaned` into a verified star schema (`orders`, `order_items`, `products`, `customers` with primary/foreign keys and indexes) and cross-verifies every SQL metric against Python/Pandas within `<= 0.01` tolerance:
+- **`sql/01_kpi_summary.sql`** — Separates item-level financials (`110,189` items, `R$ 15,418,394.83`) from order-level logistics & review metrics (`96,470` orders, `6.77%` overall late rate, `6.66%` reviewed late rate, `4.29★` on-time vs. `2.27★` late, `1.70★` at 8+ days late) using dedicated CTEs to prevent grain inflation.
+- **`sql/02_pareto_categories.sql`** — Uses `DENSE_RANK()`, running `SUM() OVER (...)`, and `LAG()` window functions across all `74` categories to identify the `18` core categories (`24.3%`) driving `80%+` of gross revenue.
+- **`sql/03_priority_bottlenecks.sql`** — Computes exact median delivery days in pure SQLite (`ROW_NUMBER()` + `COUNT() OVER`), ranks the Top 10 cities (`300+` reviewed orders) by late volume, and calculates nationwide delay share (`36.5%` combined) and platform rating lift (`+0.052★` combined).
+- **`sql/04_monthly_revenue_trend.sql`** — Uses sargable date bounds on `purchase_date` and `LAG()` to track monthly gross revenue, orders, AOV, and MoM growth, flagging the **Nov 2017** Black Friday peak (`R$ 1,153,229.37`, `7,288` orders, `+53.54%` MoM).
 
 ---
 
