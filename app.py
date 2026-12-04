@@ -460,7 +460,7 @@ def main() -> None:
         "Avg Review Score",
         f"{avg_review:.2f} / 5.00" if pd.notna(avg_review) else "N/A",
         delta=review_delta,
-        delta_color="inverse",
+        delta_color="normal",
         help=review_help,
     )
 

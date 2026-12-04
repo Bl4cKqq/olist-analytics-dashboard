@@ -1,6 +1,26 @@
 # Olist E-Commerce: Revenue, Logistics & Customer Satisfaction Dashboard
 
-An end-to-end analytics project turning 6 raw Brazilian e-commerce (Olist) CSV tables into a cleaned dataset, statistical EDA, and an interactive **Streamlit + Plotly** executive dashboard with a live **What-If Logistics Impact Simulator**.
+[![Live Streamlit App](https://img.shields.io/badge/Live%20Dashboard-Streamlit%20Cloud-FF4B4B?logo=streamlit&logoColor=white)](https://olist-analytics-dashboard-ynfafz5u7hkqnnwuiah5je.streamlit.app/)
+
+An end-to-end analytics project turning 6 raw Brazilian e-commerce (Olist) CSV tables into a cleaned dataset, SQLite SQL analytics layer, statistical EDA, and an interactive **Streamlit + Plotly** executive dashboard with a live **What-If Logistics Impact Simulator**.
+
+**[Open Live Interactive Dashboard →](https://olist-analytics-dashboard-ynfafz5u7hkqnnwuiah5je.streamlit.app/)**
+
+---
+
+## Dashboard Preview
+
+### Executive KPI Bar & Sidebar Filters
+![Olist Executive KPI Overview](assets/01_kpi_overview.png)
+
+### Revenue Trend (Black Friday Peak) & Pareto 80/20 Categories
+![Revenue Trend and Pareto 80/20 Categories](assets/02_revenue_pareto.png)
+
+### Delivery Punctuality Impact & State Bottlenecks
+![Delivery Delay Impact and State Bottlenecks](assets/03_delivery_impact.png)
+
+### What-If Logistics Impact Simulator (Top Priority Cities)
+![What-If Logistics Impact Simulator](assets/04_what_if_simulator.jpg)
 
 ---
 
@@ -47,6 +67,7 @@ Focusing carrier SLAs and fulfillment buffers on just **10 major cities** (`300+
 
 ```text
 olist-analytics-dashboard/
+├── assets/                               # Dashboard preview screenshots for README
 ├── data/
 │   ├── raw/                              # Raw Kaggle Olist CSVs (gitignored)
 │   ├── cleaned/
