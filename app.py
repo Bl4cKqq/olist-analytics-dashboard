@@ -48,6 +48,7 @@ def load_data() -> pd.DataFrame:
         df[col] = pd.to_datetime(df[col], errors="coerce")
 
     df["purchase_day"] = df["order_purchase_timestamp"].dt.date
+    df["city_state"] = df["customer_city"] + ", " + df["customer_state"]
     return df
 
 
@@ -58,6 +59,286 @@ def format_brl(value: float) -> str:
     if value >= 1_000:
         return f"R$ {value / 1_000:,.1f}K"
     return f"R$ {value:,.2f}"
+
+
+def prepare_simulator_data(
+    orders_df: pd.DataFrame,
+) -> tuple[pd.DataFrame, int, int, float, float, float] | None:
+    """Vectorized city-level aggregation for the What-If Impact Simulator."""
+    reviewed = orders_df.dropna(subset=["review_score"])
+    if reviewed.empty:
+        return None
+
+    total_rev_orders = len(reviewed)
+    is_late = reviewed["is_late"].to_numpy(dtype=bool)
+    total_late = int(is_late.sum())
+    if total_late == 0 or total_late == total_rev_orders:
+        return (pd.DataFrame(), total_rev_orders, total_late, 0.0, 0.0, 0.0)
+
+    review_scores = reviewed["review_score"]
+    is_bad = review_scores <= 3
+    cur_avg = float(review_scores.mean())
+    on_time_avg = float(review_scores[~is_late].mean())
+    on_time_bad_rate = float(is_bad[~is_late].mean())
+
+    agg_input = pd.DataFrame(
+        {
+            "city_state": reviewed["city_state"],
+            "order_id": reviewed["order_id"],
+            "is_late": is_late,
+            "delivery_days": reviewed["delivery_days"],
+            "review_score": review_scores,
+            "late_review_score": review_scores.where(is_late),
+            "late_bad_review": (is_bad & is_late).astype("int64"),
+        }
+    )
+
+    city_stats = agg_input.groupby("city_state", as_index=False).agg(
+        total_orders=("order_id", "count"),
+        late_orders=("is_late", "sum"),
+        median_delivery_days=("delivery_days", "median"),
+        avg_rating=("review_score", "mean"),
+        avg_rating_when_late=("late_review_score", "mean"),
+        bad_reviews_when_late=("late_bad_review", "sum"),
+    )
+    city_stats["late_rate_pct"] = (
+        city_stats["late_orders"] / city_stats["total_orders"] * 100.0
+    )
+    city_stats["city_rating_gap"] = city_stats["late_orders"] * (
+        on_time_avg - city_stats["avg_rating_when_late"].fillna(on_time_avg)
+    )
+    city_stats["share_of_all_delays_pct"] = (
+        city_stats["late_orders"] / total_late * 100.0
+    )
+    city_stats["platform_rating_lift"] = (
+        city_stats["city_rating_gap"] / total_rev_orders
+    )
+    city_stats = city_stats.sort_values(
+        ["late_orders", "total_orders", "city_state"],
+        ascending=[False, False, True],
+    ).reset_index(drop=True)
+
+    return (
+        city_stats,
+        total_rev_orders,
+        total_late,
+        cur_avg,
+        on_time_avg,
+        on_time_bad_rate,
+    )
+
+
+@st.fragment
+def render_state_bottlenecks(state_summary: pd.DataFrame, total_orders: int) -> None:
+    """Isolated fragment so adjusting the state threshold never reruns the full page."""
+    min_state_orders = st.slider(
+        "Minimum orders per state",
+        min_value=1,
+        max_value=1000,
+        value=min(500, max(1, int(total_orders * 0.01))),
+        step=5,
+    )
+    major_states = state_summary[state_summary["orders"] >= min_state_orders]
+
+    if major_states.empty:
+        st.info("Lower the minimum orders slider to display state bottlenecks.")
+        return
+
+    worst_state = major_states.iloc[0]
+    states_title = (
+        f"{worst_state['customer_state']} Leads State Bottlenecks at "
+        f"{worst_state['late_rate_pct']:.1f}% Late ({min_state_orders:,}+ Orders)"
+    )
+    fig_states = px.bar(
+        major_states,
+        x="customer_state",
+        y="late_rate_pct",
+        color="median_delivery_days",
+        color_continuous_scale="Reds",
+        hover_data={
+            "orders": ":,",
+            "total_item_value": ":,.2f",
+            "late_rate_pct": ":.2f",
+            "median_delivery_days": ":.1f",
+        },
+        title=states_title,
+        labels={
+            "customer_state": "State",
+            "late_rate_pct": "Late Rate (%)",
+            "median_delivery_days": "Median Delivery Days",
+            "orders": "Delivered Orders",
+            "total_item_value": "Gross Revenue (R$)",
+        },
+    )
+    st.plotly_chart(
+        fig_states,
+        width="stretch",
+        alt=states_title,
+    )
+
+
+@st.fragment
+def render_simulator(
+    city_stats: pd.DataFrame,
+    total_rev_orders: int,
+    total_late: int,
+    cur_avg: float,
+    on_time_avg: float,
+    on_time_bad_rate: float,
+) -> None:
+    """Isolated fragment so slider changes update metrics and charts in milliseconds."""
+    min_city_floor = 1 if total_rev_orders < 500 else 20
+    default_min_city = 300 if total_rev_orders >= 5000 else min_city_floor
+    city_step = 1 if min_city_floor == 1 else 20
+
+    c_ctrl1, c_ctrl2, c_ctrl3 = st.columns(3)
+    with c_ctrl1:
+        reduction_pct = st.slider(
+            "Delay Reduction Target in Priority Cities (%)",
+            min_value=0,
+            max_value=100,
+            value=50,
+            step=5,
+            key="sim_reduction_pct",
+        )
+    with c_ctrl2:
+        top_n = st.slider(
+            "Number of Priority Cities to Fix",
+            min_value=1,
+            max_value=20,
+            value=10,
+            step=1,
+            key="sim_top_n",
+        )
+    with c_ctrl3:
+        min_city_orders = st.slider(
+            "Min Reviewed Orders per City",
+            min_value=min_city_floor,
+            max_value=1000,
+            value=default_min_city,
+            step=city_step,
+        )
+
+    big_cities = city_stats[city_stats["total_orders"] >= min_city_orders]
+    if big_cities.empty:
+        st.warning("No cities meet the minimum order threshold. Lower the slider above.")
+        return
+
+    top_cities = big_cities.head(top_n).reset_index(drop=True)
+
+    frac = reduction_pct / 100.0
+    top_late_sum = float(top_cities["late_orders"].sum())
+    sim_late_fixed = top_late_sum * frac
+    sim_delay_share = sim_late_fixed / total_late * 100.0
+    sim_rating_lift = float(top_cities["platform_rating_lift"].sum()) * frac
+    projected_rating = cur_avg + sim_rating_lift
+
+    expected_bad_if_on_time = top_late_sum * on_time_bad_rate
+    preventable_bad = max(
+        0.0,
+        (float(top_cities["bad_reviews_when_late"].sum()) - expected_bad_if_on_time)
+        * frac,
+    )
+
+    s1, s2, s3, s4 = st.columns(4)
+    s1.metric(
+        "Projected Avg Rating",
+        f"{projected_rating:.3f} / 5.00",
+        delta=f"+{sim_rating_lift:.3f}★",
+    )
+    s2.metric(
+        "Late Orders Eliminated",
+        f"{sim_late_fixed:,.0f}",
+        delta=f"{sim_delay_share:.1f}% of all delays",
+    )
+    s3.metric(
+        "Preventable 1–3★ Reviews Saved",
+        f"~{preventable_bad:,.0f}",
+    )
+    s4.metric(
+        "Target Cities",
+        f"Top {len(top_cities)} ({reduction_pct}% fix)",
+    )
+
+    chart_df = top_cities.sort_values(
+        ["late_orders", "total_orders", "city_state"],
+        ascending=[True, True, False],
+    )
+    cities_title = (
+        f"Top {len(top_cities)} Priority Cities Account for "
+        f"{top_cities['share_of_all_delays_pct'].sum():.1f}% of Filtered Delays"
+    )
+    fig_cities = px.bar(
+        chart_df,
+        x="late_orders",
+        y="city_state",
+        orientation="h",
+        color="late_rate_pct",
+        color_continuous_scale="Reds",
+        text=chart_df["late_rate_pct"].round(1).astype(str) + "% late",
+        hover_data={
+            "total_orders": ":,",
+            "late_orders": ":,",
+            "late_rate_pct": ":.2f",
+            "median_delivery_days": ":.1f",
+            "share_of_all_delays_pct": ":.2f",
+        },
+        title=cities_title,
+        labels={
+            "late_orders": "Late Orders",
+            "city_state": "City, State",
+            "late_rate_pct": "Late Rate (%)",
+            "total_orders": "Reviewed Orders",
+            "median_delivery_days": "Median Delivery (Days)",
+            "share_of_all_delays_pct": "Share of All Delays (%)",
+        },
+    )
+    fig_cities.update_traces(textposition="outside")
+    max_late = float(top_cities["late_orders"].max())
+    fig_cities.update_layout(xaxis_range=[0, max(1.0, max_late * 1.24)])
+    st.plotly_chart(
+        fig_cities,
+        width="stretch",
+        alt=cities_title,
+    )
+
+    with st.expander("View Priority Cities Table"):
+        display_df = top_cities[
+            [
+                "city_state",
+                "total_orders",
+                "late_orders",
+                "late_rate_pct",
+                "median_delivery_days",
+                "avg_rating",
+                "share_of_all_delays_pct",
+                "platform_rating_lift",
+            ]
+        ].rename(
+            columns={
+                "city_state": "City, State",
+                "total_orders": "Reviewed Orders",
+                "late_orders": "Late Orders",
+                "late_rate_pct": "Late Rate (%)",
+                "median_delivery_days": "Median Delivery (Days)",
+                "avg_rating": "Avg Rating (★)",
+                "share_of_all_delays_pct": "Share of Delays (%)",
+                "platform_rating_lift": "Platform Rating Lift (★)",
+            }
+        )
+        st.dataframe(
+            display_df.round(3),
+            width="stretch",
+            hide_index=True,
+            alt="Top priority cities ranked by late orders, delay share, and rating lift",
+        )
+
+    st.caption(
+        "Simulator assumptions: Upper-bound observational counterfactual assuming "
+        "eliminated late orders in target cities recover to the filtered on-time "
+        f"rating baseline ({on_time_avg:.2f}★). Does not isolate non-delivery factors "
+        "(such as product quality or seller defects)."
+    )
 
 
 def main() -> None:
@@ -382,13 +663,6 @@ def main() -> None:
             )
 
         with col_b:
-            min_state_orders = st.slider(
-                "Minimum orders per state",
-                min_value=1,
-                max_value=1000,
-                value=min(500, max(1, int(total_orders * 0.01))),
-                step=5,
-            )
             state_rev = filtered_df.groupby("customer_state", as_index=False)[
                 "total_item_value"
             ].sum()
@@ -401,48 +675,12 @@ def main() -> None:
                 )
             )
             state_summary = state_rev.merge(state_ops, on="customer_state")
-            state_summary["late_rate_pct"] = state_summary["late_rate"] * 100
-            major_states = state_summary[
-                state_summary["orders"] >= min_state_orders
-            ].sort_values(
+            state_summary["late_rate_pct"] = state_summary["late_rate"] * 100.0
+            state_summary = state_summary.sort_values(
                 ["late_rate_pct", "orders", "customer_state"],
                 ascending=[False, False, True],
-            )
-
-            if major_states.empty:
-                st.info("Lower the minimum orders slider to display state bottlenecks.")
-            else:
-                worst_state = major_states.iloc[0]
-                states_title = (
-                    f"{worst_state['customer_state']} Leads State Bottlenecks at "
-                    f"{worst_state['late_rate_pct']:.1f}% Late ({min_state_orders:,}+ Orders)"
-                )
-                fig_states = px.bar(
-                    major_states,
-                    x="customer_state",
-                    y="late_rate_pct",
-                    color="median_delivery_days",
-                    color_continuous_scale="Reds",
-                    hover_data={
-                        "orders": ":,",
-                        "total_item_value": ":,.2f",
-                        "late_rate_pct": ":.2f",
-                        "median_delivery_days": ":.1f",
-                    },
-                    title=states_title,
-                    labels={
-                        "customer_state": "State",
-                        "late_rate_pct": "Late Rate (%)",
-                        "median_delivery_days": "Median Delivery Days",
-                        "orders": "Delivered Orders",
-                        "total_item_value": "Gross Revenue (R$)",
-                    },
-                )
-                st.plotly_chart(
-                    fig_states,
-                    width="stretch",
-                    alt=states_title,
-                )
+            ).reset_index(drop=True)
+            render_state_bottlenecks(state_summary, total_orders)
 
         # Statistical significance card (Welch's t-test)
         on_time_scores = orders_df.loc[~orders_df["is_late"], "review_score"].dropna()
@@ -475,213 +713,16 @@ def main() -> None:
             "platform-wide customer satisfaction and eliminates preventable 1–3★ reviews."
         )
 
-        reviewed = orders_df.dropna(subset=["review_score"]).copy()
-        if reviewed.empty or reviewed["is_late"].sum() == 0:
+        sim_data = prepare_simulator_data(orders_df)
+        if sim_data is None or sim_data[2] == 0:
             st.info("No reviewed late orders in the current filter selection.")
-        elif (~reviewed["is_late"]).sum() == 0:
+        elif sim_data[2] == sim_data[1]:
             st.info(
                 "No on-time reviewed orders in the current filter selection "
                 "to use as a recovery baseline."
             )
         else:
-            reviewed["city_state"] = (
-                reviewed["customer_city"] + ", " + reviewed["customer_state"]
-            )
-            reviewed["is_bad_review"] = reviewed["review_score"] <= 3
-
-            min_city_floor = 1 if len(reviewed) < 500 else 20
-            default_min_city = 300 if len(reviewed) >= 5000 else min_city_floor
-            city_step = 1 if min_city_floor == 1 else 20
-
-            c_ctrl1, c_ctrl2, c_ctrl3 = st.columns(3)
-            with c_ctrl1:
-                reduction_pct = st.slider(
-                    "Delay Reduction Target in Priority Cities (%)",
-                    min_value=0,
-                    max_value=100,
-                    value=50,
-                    step=5,
-                )
-            with c_ctrl2:
-                top_n = st.slider(
-                    "Number of Priority Cities to Fix",
-                    min_value=1,
-                    max_value=20,
-                    value=10,
-                    step=1,
-                )
-            with c_ctrl3:
-                min_city_orders = st.slider(
-                    "Min Reviewed Orders per City",
-                    min_value=min_city_floor,
-                    max_value=1000,
-                    value=default_min_city,
-                    step=city_step,
-                )
-
-            total_rev_orders = len(reviewed)
-            total_late = int(reviewed["is_late"].sum())
-            cur_avg = reviewed["review_score"].mean()
-            on_time_avg = reviewed.loc[~reviewed["is_late"], "review_score"].mean()
-            on_time_bad_rate = reviewed.loc[~reviewed["is_late"], "is_bad_review"].mean()
-
-            city_stats = (
-                reviewed.groupby("city_state", as_index=False)
-                .agg(
-                    total_orders=("order_id", "count"),
-                    late_orders=("is_late", "sum"),
-                    late_rate_pct=("is_late", lambda x: x.mean() * 100),
-                    median_delivery_days=("delivery_days", "median"),
-                    avg_rating=("review_score", "mean"),
-                    avg_rating_when_late=(
-                        "review_score",
-                        lambda s: s[reviewed.loc[s.index, "is_late"]].mean(),
-                    ),
-                    bad_reviews_when_late=(
-                        "is_bad_review",
-                        lambda s: s[reviewed.loc[s.index, "is_late"]].sum(),
-                    ),
-                )
-            )
-
-            big_cities = city_stats[city_stats["total_orders"] >= min_city_orders].copy()
-            if big_cities.empty:
-                st.warning("No cities meet the minimum order threshold. Lower the slider above.")
-            else:
-                big_cities["city_rating_gap"] = big_cities["late_orders"] * (
-                    on_time_avg
-                    - big_cities["avg_rating_when_late"].fillna(on_time_avg)
-                )
-                big_cities["share_of_all_delays_pct"] = (
-                    big_cities["late_orders"] / total_late * 100
-                )
-                big_cities["platform_rating_lift"] = (
-                    big_cities["city_rating_gap"] / total_rev_orders
-                )
-
-                top_cities = (
-                    big_cities.sort_values(
-                        ["late_orders", "total_orders", "city_state"],
-                        ascending=[False, False, True],
-                    )
-                    .head(top_n)
-                    .reset_index(drop=True)
-                )
-
-                frac = reduction_pct / 100.0
-                sim_late_fixed = top_cities["late_orders"].sum() * frac
-                sim_delay_share = sim_late_fixed / total_late * 100
-                sim_rating_lift = top_cities["platform_rating_lift"].sum() * frac
-                projected_rating = cur_avg + sim_rating_lift
-
-                expected_bad_if_on_time = top_cities["late_orders"].sum() * on_time_bad_rate
-                preventable_bad = max(
-                    0.0,
-                    (top_cities["bad_reviews_when_late"].sum() - expected_bad_if_on_time)
-                    * frac,
-                )
-
-                s1, s2, s3, s4 = st.columns(4)
-                s1.metric(
-                    "Projected Avg Rating",
-                    f"{projected_rating:.3f} / 5.00",
-                    delta=f"+{sim_rating_lift:.3f}★",
-                )
-                s2.metric(
-                    "Late Orders Eliminated",
-                    f"{sim_late_fixed:,.0f}",
-                    delta=f"{sim_delay_share:.1f}% of all delays",
-                )
-                s3.metric(
-                    "Preventable 1–3★ Reviews Saved",
-                    f"~{preventable_bad:,.0f}",
-                )
-                s4.metric(
-                    "Target Cities",
-                    f"Top {len(top_cities)} ({reduction_pct}% fix)",
-                )
-
-                chart_df = top_cities.sort_values(
-                    ["late_orders", "total_orders", "city_state"],
-                    ascending=[True, True, False],
-                )
-                cities_title = (
-                    f"Top {len(top_cities)} Priority Cities Account for "
-                    f"{top_cities['share_of_all_delays_pct'].sum():.1f}% of Filtered Delays"
-                )
-                fig_cities = px.bar(
-                    chart_df,
-                    x="late_orders",
-                    y="city_state",
-                    orientation="h",
-                    color="late_rate_pct",
-                    color_continuous_scale="Reds",
-                    text=chart_df["late_rate_pct"].round(1).astype(str) + "% late",
-                    hover_data={
-                        "total_orders": ":,",
-                        "late_orders": ":,",
-                        "late_rate_pct": ":.2f",
-                        "median_delivery_days": ":.1f",
-                        "share_of_all_delays_pct": ":.2f",
-                    },
-                    title=cities_title,
-                    labels={
-                        "late_orders": "Late Orders",
-                        "city_state": "City, State",
-                        "late_rate_pct": "Late Rate (%)",
-                        "total_orders": "Reviewed Orders",
-                        "median_delivery_days": "Median Delivery (Days)",
-                        "share_of_all_delays_pct": "Share of All Delays (%)",
-                    },
-                )
-                fig_cities.update_traces(textposition="outside")
-                max_late = float(top_cities["late_orders"].max())
-                fig_cities.update_layout(
-                    xaxis_range=[0, max(1.0, max_late * 1.24)]
-                )
-                st.plotly_chart(
-                    fig_cities,
-                    width="stretch",
-                    alt=cities_title,
-                )
-
-                with st.expander("View Priority Cities Table"):
-                    display_df = top_cities[
-                        [
-                            "city_state",
-                            "total_orders",
-                            "late_orders",
-                            "late_rate_pct",
-                            "median_delivery_days",
-                            "avg_rating",
-                            "share_of_all_delays_pct",
-                            "platform_rating_lift",
-                        ]
-                    ].rename(
-                        columns={
-                            "city_state": "City, State",
-                            "total_orders": "Reviewed Orders",
-                            "late_orders": "Late Orders",
-                            "late_rate_pct": "Late Rate (%)",
-                            "median_delivery_days": "Median Delivery (Days)",
-                            "avg_rating": "Avg Rating (★)",
-                            "share_of_all_delays_pct": "Share of Delays (%)",
-                            "platform_rating_lift": "Platform Rating Lift (★)",
-                        }
-                    )
-                    st.dataframe(
-                        display_df.round(3),
-                        width="stretch",
-                        hide_index=True,
-                        alt="Top priority cities ranked by late orders, delay share, and rating lift",
-                    )
-
-                st.caption(
-                    "Simulator assumptions: Upper-bound observational counterfactual assuming "
-                    "eliminated late orders in target cities recover to the filtered on-time "
-                    f"rating baseline ({on_time_avg:.2f}★). Does not isolate non-delivery factors "
-                    "(such as product quality or seller defects)."
-                )
+            render_simulator(*sim_data)
 
 
 if __name__ == "__main__":
