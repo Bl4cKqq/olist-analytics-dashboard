@@ -1,16 +1,20 @@
 # Olist E-Commerce: Revenue, Logistics & Customer Satisfaction Dashboard
 
-[![Live Streamlit App](https://img.shields.io/badge/Live%20Dashboard-Streamlit%20Cloud-FF4B4B?logo=streamlit&logoColor=white)](https://olist-analytics-dashboard-ynfafz5u7hkqnnwuiah5je.streamlit.app/)
+[![Live Streamlit App](https://img.shields.io/badge/Live%20App-Streamlit%20Cloud-FF4B4B?logo=streamlit&logoColor=white)](https://olist-analytics-dashboard-ynfafz5u7hkqnnwuiah5je.streamlit.app/)
+[![Live Looker Studio BI](https://img.shields.io/badge/Live%20BI-Looker%20Studio-4285F4?logo=looker&logoColor=white)](https://lookerstudio.google.com/reporting/e60a8f46-09e9-4a6c-9ff4-a821e7f35bf8)
 
-An end-to-end analytics project turning 6 raw Brazilian e-commerce (Olist) CSV tables into a cleaned dataset, SQLite SQL analytics layer, statistical EDA, and an interactive **Streamlit + Plotly** executive dashboard with a live **What-If Logistics Impact Simulator**.
+An end-to-end analytics project turning 6 raw Brazilian e-commerce (Olist) CSV tables into a cleaned dataset, SQLite SQL analytics layer, statistical EDA, a **Looker Studio** executive BI dashboard (backed by a pre-aggregated additive OLAP cube), and an interactive **Streamlit + Plotly** app with a live **What-If Logistics Impact Simulator**.
 
-**[Open Live Interactive Dashboard →](https://olist-analytics-dashboard-ynfafz5u7hkqnnwuiah5je.streamlit.app/)**
+**[Open Live Streamlit App →](https://olist-analytics-dashboard-ynfafz5u7hkqnnwuiah5je.streamlit.app/)** &nbsp;|&nbsp; **[Open Live Looker Studio BI Dashboard →](https://lookerstudio.google.com/reporting/e60a8f46-09e9-4a6c-9ff4-a821e7f35bf8)**
 
 ---
 
 ## Dashboard Preview
 
-### Executive KPI Bar & Sidebar Filters
+### Looker Studio Executive BI Dashboard (1-Page Overview)
+![Looker Studio Executive BI Dashboard](assets/05_looker_studio_bi.jpg)
+
+### Streamlit App — Executive KPI Bar & Sidebar Filters
 ![Olist Executive KPI Overview](assets/01_kpi_overview.png)
 
 ### Revenue Trend (Black Friday Peak) & Pareto 80/20 Categories
@@ -68,6 +72,7 @@ Focusing carrier SLAs and fulfillment buffers on just **10 major cities** (`300+
 ```text
 olist-analytics-dashboard/
 ├── assets/                               # Dashboard preview screenshots for README
+├── bi/                                   # Grain-safe BI exports & Looker Studio build guide
 ├── data/
 │   ├── raw/                              # Raw Kaggle Olist CSVs (gitignored)
 │   ├── cleaned/
@@ -84,6 +89,7 @@ olist-analytics-dashboard/
 │   └── 02_eda_analysis.ipynb             # EDA, Plotly charts, t-test & simulator
 ├── clean_data.py                         # Standalone reproducible ETL script
 ├── run_sql_checks.py                     # SQLite star-schema builder & SQL-vs-Pandas reconciler
+├── export_bi_tables.py                   # Additive OLAP cube & BI table exporter for Looker Studio
 ├── app.py                                # Interactive Streamlit + Plotly dashboard
 ├── requirements.txt                      # Python dependencies
 ├── .gitignore

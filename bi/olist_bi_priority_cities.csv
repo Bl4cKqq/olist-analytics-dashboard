@@ -1,0 +1,11 @@
+priority_rank,city_state,customer_state,region_playbook,reviewed_orders,late_orders,late_rate_pct,median_delivery_days,avg_rating,avg_rating_when_late,share_of_all_delays_pct,platform_rating_lift
+1,"Sao Paulo, SP",SP,High-Volume Core,14947,699,4.68,6.0,4.23,2.5,10.95,0.013
+2,"Rio De Janeiro, RJ",RJ,Greater Rio Corridor,6530,690,10.57,12.0,4.0,1.84,10.81,0.0176
+3,"Salvador, BA",BA,Long-Haul Northeast,1172,166,14.16,17.0,3.8,2.08,2.6,0.0038
+4,"Belo Horizonte, MG",MG,High-Volume Core,2681,135,5.04,9.0,4.17,2.34,2.12,0.0027
+5,"Porto Alegre, RS",RS,High-Volume Core,1335,133,9.96,13.0,4.06,2.07,2.08,0.0031
+6,"Brasilia, DF",DF,High-Volume Core,2061,118,5.73,11.0,4.13,1.97,1.85,0.0029
+7,"Campinas, SP",SP,High-Volume Core,1394,115,8.25,8.0,4.15,2.74,1.8,0.0019
+8,"Niteroi, RJ",RJ,Greater Rio Corridor,821,94,11.45,11.0,4.01,1.93,1.47,0.0023
+9,"Fortaleza, CE",CE,Long-Haul Northeast,614,93,15.15,17.0,3.92,2.04,1.46,0.0022
+10,"Sao Goncalo, RJ",RJ,Greater Rio Corridor,379,83,21.9,15.0,3.76,1.9,1.3,0.0021
